@@ -10,7 +10,9 @@ type Request = { email: string; platform: PlatformId; connected_at: string | nul
 type Invite = { email: string; expires_at: string; accepted_at: string | null; emailed_at: string | null };
 const pageSize = 15;
 
-export function CompanyClientInvites({ companyId }: { companyId: string }) {
+export function CompanyClientInvites({ companyId, ownEmail, onConnectOwn }: {
+  companyId: string; ownEmail?: string; onConnectOwn: () => void;
+}) {
   const c = useColors();
   const [email, setEmail] = useState('');
   const [selected, setSelected] = useState<PlatformId[]>([]);
@@ -23,6 +25,7 @@ export function CompanyClientInvites({ companyId }: { companyId: string }) {
   const [loading, setLoading] = useState(true);
   const [listError, setListError] = useState('');
   const [message, setMessage] = useState<{ text: string; error: boolean }>();
+  const isOwnEmail = !!ownEmail && email.trim().toLowerCase() === ownEmail.trim().toLowerCase();
 
   useEffect(() => {
     let live = true;
@@ -54,6 +57,10 @@ export function CompanyClientInvites({ companyId }: { companyId: string }) {
   async function send(address: string, requested: PlatformId[]) {
     if (sending) return;
     address = address.trim();
+    if (ownEmail && address.toLowerCase() === ownEmail.trim().toLowerCase()) {
+      onConnectOwn();
+      return;
+    }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address)) {
       setMessage({ text: 'Enter a valid client email address.', error: true });
       return;
@@ -79,10 +86,17 @@ export function CompanyClientInvites({ companyId }: { companyId: string }) {
 
   return <>
     <Card>
-      <Text accessibilityRole="header" style={[styles.title, { color: c.text }]}>Request client access</Text>
+      <View style={styles.row}>
+        <Text accessibilityRole="header" style={[styles.title, { color: c.text }]}>Request client access</Text>
+        <Button label="Connect my accounts" secondary disabled={sending} onPress={onConnectOwn} />
+      </View>
       <Copy>Send one invitation to view this company’s workspace and connect any platforms you select.</Copy>
       <Field label="Client email" placeholder="name@company.com" autoComplete="email" keyboardType="email-address"
         autoCapitalize="none" autoCorrect={false} maxLength={254} value={email} onChangeText={setEmail} />
+      {isOwnEmail ? <>
+        <Copy>You already have access to this company. Open Connections to authorize the social accounts you manage.</Copy>
+        <Button label="Go to my connections" onPress={onConnectOwn} />
+      </> : <>
       <View style={styles.row}>
         <Text style={[styles.label, { color: c.text }]}>Platforms to connect</Text>
         <Button label={selected.length === platforms.length ? 'Clear all' : 'Select all six'} secondary disabled={sending}
@@ -102,6 +116,7 @@ export function CompanyClientInvites({ companyId }: { companyId: string }) {
       <Button label={sending ? 'Sending…' : selected.length ? 'Send one platform request' : 'Send workspace invitation'}
         disabled={sending} onPress={() => void send(email, selected)} />
       {!!message && <Copy error={message.error}>{message.text}</Copy>}
+      </>}
     </Card>
     <Card>
       <View style={styles.row}>

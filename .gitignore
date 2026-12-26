@@ -6,3 +6,4 @@ desktop/release/
 .env.*
 !.env.example
 *.tsbuildinfo
+supabase/.temp/

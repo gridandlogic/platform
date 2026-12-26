@@ -21,7 +21,7 @@ export default function CompanyWorkspace() {
   const { id, social_attempt: returnedAttempt } = useLocalSearchParams<{ id: string; social_attempt?: string }>();
   const router = useRouter();
   const c = useColors();
-  const { profile } = useAccount();
+  const { profile, session } = useAccount();
   const canPublish = profile?.role === 'super_admin' || profile?.role === 'manager';
   const superAdmin = profile?.role === 'super_admin';
   const managePeople = superAdmin || profile?.role === 'admin';
@@ -118,7 +118,10 @@ export default function CompanyWorkspace() {
             <Heading>{company.name}</Heading>
             <Copy>{pagesSetupPending ? company.default_timezone : livePages.length + ' connected · ' + pages.length + ' total pages · ' + company.default_timezone}</Copy>
           </View>
-          {managePeople && !pagesSetupPending && <Button label="Request client access" onPress={() => setSection('Clients')} />}
+          {managePeople && !pagesSetupPending && <View style={styles.tabs}>
+            <Button label="Connect my accounts" onPress={() => setSection('Connections')} />
+            <Button label="Request client access" secondary onPress={() => setSection('Clients')} />
+          </View>}
           {isClient && pendingPlatforms.length > 0 && !pagesSetupPending &&
             <Button label={'Connect ' + pendingPlatforms.length + ' requested platform' + (pendingPlatforms.length === 1 ? '' : 's')}
               onPress={() => setSection('Connections')} />}
@@ -192,7 +195,8 @@ export default function CompanyWorkspace() {
           {section === 'Publish' && canPublish && selectedLive && profile &&
             <SocialPublish key={selectedLive.id} companyId={company.id} actorId={profile.id} page={selectedLive} />}
         </>}
-        {section === 'Clients' && managePeople && <CompanyClientInvites key={id} companyId={id} />}
+        {section === 'Clients' && managePeople && <CompanyClientInvites key={id} companyId={id}
+          ownEmail={session?.user.email} onConnectOwn={() => setSection('Connections')} />}
         {section === 'Posts' && <>
           {(superAdmin || profile?.role === 'manager') && pages.length > 0 &&
             <Button label={creatingPost ? 'Close draft' : 'New draft'} secondary={creatingPost} onPress={() => setCreatingPost(!creatingPost)} />}
