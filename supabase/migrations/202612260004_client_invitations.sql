@@ -33,7 +33,7 @@ revoke all on suite_private.company_capacity from public, anon, authenticated;
 
 create function suite_private.track_company_capacity()
 returns trigger language plpgsql security definer set search_path = ''
-as $
+as $$
 begin
   if tg_op = 'INSERT' then
     update suite_private.company_capacity set company_count = company_count + 1
@@ -44,7 +44,7 @@ begin
   end if;
   return null;
 end;
-$;
+$$;
 revoke all on function suite_private.track_company_capacity() from public, anon, authenticated;
 create trigger track_company_capacity after insert or delete on public.clients
 for each row execute function suite_private.track_company_capacity();
@@ -52,7 +52,7 @@ for each row execute function suite_private.track_company_capacity();
 create or replace function public.team_directory()
 returns table (id uuid, full_name text, email text, role public.suite_role, is_active boolean)
 language plpgsql stable security definer set search_path = ''
-as $
+as $$
 declare actor_role public.suite_role := public.current_user_role();
 begin
   if not coalesce(actor_role in ('super_admin', 'admin'), false) then
@@ -69,7 +69,7 @@ begin
     where actor_role = 'super_admin' or (p.role = 'manager' and p.is_active)
     order by p.full_name, u.email, p.id;
 end;
-$;
+$$;
 
 create function suite_private.client_membership(who uuid, company uuid)
 returns boolean language sql stable security definer set search_path = ''
