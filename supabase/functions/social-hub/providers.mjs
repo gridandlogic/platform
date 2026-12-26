@@ -45,6 +45,11 @@ export const linkedinHeaders = () => ({
 });
 
 function config(platform) {
+  if (platform === 'instagram' && Deno.env.get('META_INSTAGRAM_UNIFIED_CONFIG_ID')) return {
+    id: 'META_APP_ID', secret: 'META_APP_SECRET', auth: 'https://www.facebook.com/dialog/oauth',
+    token: facebookApi() + '/oauth/access_token', scopes: ['instagram_basic', 'instagram_content_publish'],
+    businessConfig: env('META_INSTAGRAM_UNIFIED_CONFIG_ID'),
+  };
   if (platform === 'instagram') return {
     id: 'INSTAGRAM_APP_ID', secret: 'INSTAGRAM_APP_SECRET',
     auth: 'https://www.instagram.com/oauth/authorize', token: 'https://api.instagram.com/oauth/access_token',
@@ -107,6 +112,9 @@ export async function call(endpoint, { token, params, form, json, headers, metho
 
 export async function authorization(platform, state, verifier, redirect) {
   const settings = config(platform);
+  if (platform === 'instagram' && !settings.businessConfig && !Deno.env.get(settings.id)) {
+    throw new SocialError('Save the Meta Instagram Unified Login configuration ID in Supabase before connecting Instagram.', 503);
+  }
   const id = env(settings.id);
   env(settings.secret);
   const params = {
@@ -114,7 +122,12 @@ export async function authorization(platform, state, verifier, redirect) {
     redirect_uri: redirect, state, response_type: 'code',
     scope: settings.scopes.join(settings.separator ?? ' '),
   };
-  if (platform === 'instagram') {
+  if (settings.businessConfig) {
+    params.config_id = settings.businessConfig;
+    params.override_default_response_type = 'true';
+    params.prompt = 'login';
+    delete params.scope;
+  } else if (platform === 'instagram') {
     params.enable_fb_login = '0';
     params.force_authentication = '1';
   }
@@ -147,6 +160,11 @@ export async function exchange(platform, code, verifier, redirect) {
   const fields = { [settings.idField ?? 'client_id']: client, client_secret: secret,
     code, redirect_uri: redirect, grant_type: 'authorization_code' };
   if (platform === 'youtube') fields.code_verifier = verifier;
+  if (settings.businessConfig) {
+    delete fields.grant_type;
+    const { value } = await call(settings.token, { params: fields });
+    return credentials(value, settings.scopes);
+  }
   if (platform === 'facebook') {
     const first = (await call(settings.token, { params: fields })).value;
     const result = (await call(settings.token, { params: {
@@ -194,6 +212,27 @@ function path(id) { return encodeURIComponent(id); }
 
 export async function discover(platform, credential) {
   const token = credential.accessToken;
+  if (platform === 'instagram' && !usesInstagramLogin(platform, credential.scopes)) {
+    const accounts = new Map();
+    const seenCursors = new Set();
+    let after;
+    for (let page = 0; page < 20; page++) {
+      const { value } = await call(facebookApi() + '/me/assigned_instagram_accounts', {
+        token, params: { fields: 'id,username', limit: 50, after },
+      });
+      if (!Array.isArray(value.data)) throw new SocialError('Meta returned an invalid Instagram account list.', 502);
+      for (const account of value.data) {
+        accounts.set(account.id, candidate(account.id, account.username, 'professional',
+          account.username ? 'https://www.instagram.com/' + path(account.username) + '/' : null, credential));
+      }
+      const next = value.paging?.cursors?.after;
+      if (!value.data.length || !next || next === after) return [...accounts.values()];
+      if (seenCursors.has(next)) break;
+      seenCursors.add(next);
+      after = next;
+    }
+    throw new SocialError('Meta did not return a complete Instagram account list. Try connecting again.', 502);
+  }
   if (platform === 'instagram') {
     const { value } = await call(instagramApi(true) + '/me', { token, params: { fields: 'user_id,username' } });
     return [candidate(value.user_id, value.username, 'professional',
