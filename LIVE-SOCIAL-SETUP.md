@@ -44,3 +44,13 @@ Open **Companies → your company → Pages → Live connections**. Choose a pla
 **Live feed** loads posts from the selected connected account. **Publish** shows the formats the app currently supports. Facebook supports text and a single image, Instagram supports a single JPEG or an MP4 Reel, LinkedIn Company Pages support text, Threads supports text or a single image or MP4, and TikTok and YouTube support MP4. For TikTok inbox mode, finish the draft from the notification in the TikTok app. For providers that process media, check in-app publishing status until the provider confirms completion. Publishing here is immediate. The separate scheduled queue is not wired to these adapters.
 
 Only Super admins and assigned Managers have the Publish tab. A Client or Manager can see only the live feeds allowed by their company or page access. Connections and publishing are subject to each platform's permissions, review and account eligibility. Uploads used by Facebook, Instagram or Threads must be reachable by the provider. TikTok and YouTube media use a private bucket and short-lived server-only download URLs.
+
+## Deploy the web app on Vercel
+
+Import the GitHub repository into Vercel with the repository root as the Root Directory. The checked-in vercel.json runs the Expo web build, serves dist, and allows direct visits to routes such as /companies and /auth/callback.
+
+In Vercel Project Settings → Environment Variables, add EXPO_PUBLIC_SUPABASE_URL and EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY from the local .env.local file to the Production environment. Keep the Supabase service role key, provider secrets, and SMTP credentials out of the frontend. After changing variables, redeploy so the build includes them.
+
+Once Vercel gives you the production URL, set it as the Supabase Auth Site URL and add that URL with /auth/callback and /auth/reset-password as allowed redirect URLs. Use the production origin, with no path, for APP_WEB_ORIGIN in Supabase Edge Function secrets.
+
+The Supabase GitHub integration is separate from Vercel. Check its migration and Edge Function deployment logs before assuming the backend changes are live. If a migration was already run in SQL Editor, reconcile its migration history before retrying a deployment that reports an existing database object.
