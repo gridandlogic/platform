@@ -58,11 +58,11 @@ export function Loading() {
   return <Screen><ActivityIndicator accessibilityLabel="Loading" color={c.text} /></Screen>;
 }
 const styles = StyleSheet.create({
-  screen: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', padding: 24 },
+  screen: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', padding: 16 },
   content: { width: '100%', maxWidth: 600, gap: 16 },
   workspace: { justifyContent: 'flex-start', paddingVertical: 36 },
-  workspaceContent: { maxWidth: 920, gap: 22 },
-  card: { borderWidth: 1, borderRadius: 18, padding: 22, gap: 14 },
+  workspaceContent: { maxWidth: 1056, gap: 22 },
+  card: { borderWidth: 1, borderRadius: 18, padding: 18, gap: 14 },
   input: { minHeight: 48, borderWidth: 1, borderRadius: 10, paddingHorizontal: 13, fontSize: 16 },
   button: { minHeight: 46, borderWidth: 1, borderRadius: 10, paddingHorizontal: 14, justifyContent: 'center', alignItems: 'center' },
 });

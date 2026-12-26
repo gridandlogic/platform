@@ -40,15 +40,31 @@ export function SocialConnect({ companyId, pages, returnedAttempt, onChanged,
   }, [returnedAttempt, storageKey]);
 
   useEffect(() => {
-    if (!returnedAttempt || attempt?.id !== returnedAttempt) return;
+    const id = attempt?.id;
+    if (!id) return;
     let live = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let retries = 0;
     setChecking(true);
-    void social<ConnectionStatus>('status', { companyId, attempt: returnedAttempt })
-      .then((result) => { if (live) setStatus(result); })
-      .catch((failure) => { if (live) setError(errorMessage(failure)); })
-      .finally(() => { if (live) setChecking(false); });
-    return () => { live = false; };
-  }, [attempt?.id, companyId, returnedAttempt]);
+    setStatus(undefined);
+    setError('');
+    async function check() {
+      try {
+        const result = await social<ConnectionStatus>('status', { companyId, attempt: id });
+        if (!live) return;
+        setStatus(result);
+        if ((result.phase === 'waiting' || result.phase === 'exchanging') && retries++ < 5) {
+          timer = setTimeout(check, 2000);
+          return;
+        }
+      } catch (failure) {
+        if (live) setError(errorMessage(failure));
+      }
+      if (live) setChecking(false);
+    }
+    void check();
+    return () => { live = false; if (timer) clearTimeout(timer); };
+  }, [attempt?.id, companyId]);
 
   const working = busy || checking;
 
@@ -67,12 +83,12 @@ export function SocialConnect({ companyId, pages, returnedAttempt, onChanged,
     const result = await social<{ url: string; attempt: string }>('start', { companyId, platform });
     const next = { id: result.attempt, pageId };
     await AsyncStorage.setItem(storageKey, JSON.stringify(next));
-    setAttempt(next);
+
     setStatus(undefined);
     if (Platform.OS === 'web') window.location.assign(result.url);
     else {
       await WebBrowser.openBrowserAsync(result.url);
-      await read(next.id);
+      setAttempt(next);
     }
   }
   async function clear() {
@@ -89,13 +105,19 @@ export function SocialConnect({ companyId, pages, returnedAttempt, onChanged,
 
   const visiblePlatforms = platforms.filter((platform) => allowedPlatforms.includes(platform) || pages.some((page) => page.platform === platform));
 
+  const connected = visiblePlatforms.filter(platform =>
+    pages.some(page => page.platform === platform && pageConnectionStatus(page) === 'Connected'));
+
   return <Card>
     <View style={{ gap: 6 }}>
-      <Text accessibilityRole="header" style={{ color: c.text, fontSize: 22, fontWeight: '800' }}>Connect social accounts</Text>
-      <Copy>{manageExisting ? 'Authorize accounts you manage, or email one request to the client for several platforms.'
+      <Text accessibilityRole="header" style={{ color: c.text, fontSize: 22, fontWeight: '800' }}>Social accounts</Text>
+      {!!visiblePlatforms.length && <Text accessibilityLiveRegion="polite" style={{ color: c.accentText, fontWeight: '700' }}>
+        {connected.length} of {visiblePlatforms.length} platforms connected
+      </Text>}
+      <Copy>{manageExisting ? 'Connect your accounts directly or invite a client by email. Saved links still need authorization.'
         : 'Authorize the platforms requested for this company. Each opens its own permission screen.'}</Copy>
     </View>
-    {onRequest && <Button label="Request client access" secondary disabled={busy} onPress={onRequest} />}
+    {onRequest && <Button label="Request client access" secondary disabled={working} onPress={onRequest} />}
     {!!error && <Copy error>{error}</Copy>}
     {attempt && <>
       {(!error || status) && <Copy error={status?.phase === 'failed'}>{checking ? 'Checking authorization…' : status?.phase === 'ready' ? 'Choose which account to connect to this company.' :
@@ -103,14 +125,14 @@ export function SocialConnect({ companyId, pages, returnedAttempt, onChanged,
         status?.phase === 'saved' ? 'This authorization was already used.' : 'After authorizing with the platform, check the connection here.'}</Copy>}
       {!!platformHelp && <Copy>{platformHelp}</Copy>}
       {status?.phase === 'ready' ? status.accounts.map((account) =>
-        <Button key={account.id} label={'Connect ' + account.name} disabled={busy} onPress={() => void run(async () => {
+        <Button key={account.id} label={'Connect ' + account.name} disabled={working} onPress={() => void run(async () => {
           await social('save', { attempt: attempt.id, selection: account.id, pageId: attempt.pageId });
           await clear();
           onChanged();
         })} />
       ) : status?.phase !== 'failed' && status?.phase !== 'saved' &&
         <Button label={checking ? 'Checking connection…' : 'Check connection'} disabled={working} onPress={() => void run(() => read(attempt.id))} />}
-      <Button label="Dismiss attempt" secondary disabled={busy} onPress={() => void run(async () => {
+      <Button label="Dismiss attempt" secondary disabled={working} onPress={() => void run(async () => {
         await clear();
         onChanged();
       })} />
@@ -121,22 +143,27 @@ export function SocialConnect({ companyId, pages, returnedAttempt, onChanged,
         {visiblePlatforms.map((platform) => {
           const accounts = pages.filter((page) => page.platform === platform);
           const canConnect = allowedPlatforms.includes(platform);
-          const active = accounts.some((page) => pageConnectionStatus(page) === 'Connected');
+          const active = connected.includes(platform);
           return <View key={platform} style={[styles.platform, { borderColor: c.border, backgroundColor: c.bg }]}>
             <Text accessibilityRole="header" style={[styles.platformName, { color: c.text }]}>{platformLabel[platform]}</Text>
-            <Copy>{active ? 'Connected' : 'Not connected'}</Copy>
-            {platform === 'instagram' && canConnect && <Copy>Sign in with your Instagram Business or Creator account.</Copy>}
+            <View style={styles.account}>
+              <View style={[styles.dot, { backgroundColor: active ? c.accentText : c.muted }]} />
+              <Text style={{ color: active ? c.accentText : c.muted, fontWeight: '600' }}>{active ? 'Connected' : 'Not connected'}</Text>
+            </View>
+            {platform === 'instagram' && !active && canConnect && <Copy>Sign in with your Instagram Business or Creator account.</Copy>}
             {accounts.map((page) => {
               const state = pageConnectionStatus(page);
               return <View key={page.id} style={styles.account}>
                 <Text style={{ color: c.text, flexShrink: 1 }}>{page.display_name}</Text>
-                <Text style={[styles.badge, { color: state === 'Connected' ? c.accentText : c.muted, borderColor: c.border }]}>
-                  {state === 'Connected' ? '✓ Connected' : state}
-                </Text>
+                {state !== 'Connected' && <Text style={[styles.badge, { color: c.muted, borderColor: c.border }]}>
+                  {state}
+                </Text>}
+                {state === 'Connected' && <Text accessibilityLabel="Authorized" style={{ color: c.accentText }}>✓</Text>}
               </View>;
             })}
-            {canConnect && <Button label={active ? 'Add another ' + platformLabel[platform] + ' account' : 'Connect ' + platformLabel[platform]}
-              secondary={active} disabled={busy} onPress={() => void run(() => start(platform))} />}
+            <View style={{ flex: 1 }} />
+            {canConnect && <Button label={active ? 'Add another account' : 'Connect ' + platformLabel[platform]}
+              secondary={active} disabled={working} onPress={() => void run(() => start(platform))} />}
           </View>;
         })}
       </View>
@@ -146,9 +173,9 @@ export function SocialConnect({ companyId, pages, returnedAttempt, onChanged,
         <Copy>{pageConnectionStatus(page)}</Copy>
         {selectedPage?.id === page.id && <Copy>Choose the matching provider account to keep this page’s assignments.</Copy>}
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-          <Button label={selectedPage?.id === page.id ? 'Authorize page' : 'Connect this page'} secondary disabled={busy}
+          <Button label={selectedPage?.id === page.id ? 'Authorize page' : 'Connect this page'} secondary disabled={working}
             onPress={() => selectedPage?.id === page.id ? void run(() => start(page.platform, page.id)) : setSelectedPage(page)} />
-          {!page.disconnected_at && <Button label={remove?.id === page.id ? 'Confirm disconnect' : 'Disconnect'} secondary disabled={busy}
+          {!page.disconnected_at && <Button label={remove?.id === page.id ? 'Confirm disconnect' : 'Disconnect'} secondary disabled={working}
             onPress={() => remove?.id === page.id ? void run(async () => {
               await social('disconnect', { accountId: page.id }); setRemove(undefined); onChanged();
             }) : setRemove(page)} />}
@@ -160,9 +187,10 @@ export function SocialConnect({ companyId, pages, returnedAttempt, onChanged,
 }
 
 const styles = StyleSheet.create({
+  dot: { width: 8, height: 8, borderRadius: 4 },
   platformGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
-  platform: { flexBasis: 250, flexGrow: 1, borderWidth: 1, borderRadius: 12, padding: 14, gap: 10 },
-  platformName: { fontSize: 16, fontWeight: '800' },
+  platform: { flexBasis: 250, flexGrow: 1, flexShrink: 1, minWidth: 0, borderWidth: 1, borderRadius: 12, padding: 16, gap: 10 },
+  platformName: { fontSize: 18, fontWeight: '800' },
   account: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6 },
   badge: { borderWidth: 1, borderRadius: 99, fontWeight: '700', fontSize: 12, paddingHorizontal: 8, paddingVertical: 4 },
 });

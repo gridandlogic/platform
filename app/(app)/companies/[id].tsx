@@ -48,12 +48,13 @@ export default function CompanyWorkspace() {
     let live = true;
     setLoading(true); setError('');
     void Promise.all([
-      supabase.from('clients').select('id,name,default_timezone,logo_url').eq('id', id).single(),
+      supabase.from('clients').select('id,name,default_timezone,logo_url').eq('id', id).maybeSingle(),
       supabase.from('social_accounts').select('id,platform,display_name,profile_url,disconnected_at,token_expires_at,external_account_id')
         .eq('client_id', id).order('display_name').order('id').limit(100),
     ]).then(([work, accounts]) => {
       if (!live) return;
       if (work.error) throw work.error;
+      if (!work.data) throw new Error('Company unavailable. Check that you signed in with the account assigned to this company.');
       setCompany(work.data);
       if (accounts.error?.code === '42703' && accounts.error.message.includes('profile_url')) {
         setPages([]);
