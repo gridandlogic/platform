@@ -175,7 +175,8 @@ export default function CompanyWorkspace() {
                       void Linking.openURL(page.profile_url!).catch(() => setPageError('Could not open the page link.'));
                     }}><Text style={{ color: c.accentText, fontWeight: '700', lineHeight: 26 }}>Open profile ↗</Text></Pressable>}
                   </View>)}
-                {!pages.some((page) => page.platform === platform) && <Copy>No pages added</Copy>}
+                {!pages.some((page) => page.platform === platform) && <Copy>Not connected</Copy>}
+                {managePeople && <Button label={'Connect or manage ' + platformLabel[platform]} onPress={() => setSection('Connections')} />}
                 {managePeople && <Button label={'Save ' + platformLabel[platform] + ' profile link'} secondary disabled={saving} onPress={() => start(platform)} />}
               </View>)}
           </View>
