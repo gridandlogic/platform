@@ -1,0 +1,23 @@
+{
+  "expo": {
+    "name": "Grid & Logic Social Suite",
+    "slug": "grid-logic-social-suite",
+    "scheme": "gridlogicsocial",
+    "plugins": [
+      "expo-router",
+      "expo-status-bar",
+      "expo-web-browser"
+    ],
+    "ios": {
+      "bundleIdentifier": "com.gridandlogic.socialsuite"
+    },
+    "android": {
+      "package": "com.gridandlogic.socialsuite"
+    },
+    "web": {
+      "output": "single",
+      "favicon": "./assets/images/logo.png"
+    },
+    "icon": "./assets/images/logo.png"
+  }
+}

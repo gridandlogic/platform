@@ -1,0 +1,111 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as WebBrowser from 'expo-web-browser';
+import { useEffect, useState } from 'react';
+import { Platform, Text, View } from 'react-native';
+import { errorMessage } from '../lib/auth';
+import { platforms, platformLabel, type PlatformId, type SocialPage } from '../lib/companies';
+import { social, type ConnectionStatus } from '../lib/liveSocial';
+import { Button, Card, Copy, useColors } from './ui';
+
+type Attempt = { id: string; pageId?: string };
+type Props = {
+  companyId: string; pages: SocialPage[]; returnedAttempt?: string;
+  allowedPlatforms?: readonly PlatformId[]; manageExisting?: boolean;
+  onRequest?: () => void;
+  onChanged: () => void;
+};
+
+export function SocialConnect({ companyId, pages, returnedAttempt, onChanged,
+  allowedPlatforms = platforms, manageExisting = true, onRequest }: Props) {
+  const c = useColors();
+  const [attempt, setAttempt] = useState<Attempt>();
+  const [status, setStatus] = useState<ConnectionStatus>();
+  const [busy, setBusy] = useState(false);
+  const [selectedPage, setSelectedPage] = useState<SocialPage>();
+  const [remove, setRemove] = useState<SocialPage>();
+  const [showReconnect, setShowReconnect] = useState(false);
+  const [error, setError] = useState('');
+  const storageKey = 'gridlogic.socialAttempt:' + companyId;
+
+  useEffect(() => {
+    let live = true;
+    void AsyncStorage.getItem(storageKey).then((json) => {
+      if (!live) return;
+      const previous = json ? JSON.parse(json) as Attempt : undefined;
+      if (returnedAttempt && returnedAttempt !== previous?.id) setAttempt({ id: returnedAttempt });
+      else if (previous) setAttempt(previous);
+    }).catch(() => { if (live && returnedAttempt) setAttempt({ id: returnedAttempt }); });
+    return () => { live = false; };
+  }, [returnedAttempt, storageKey]);
+
+  async function run(work: () => Promise<void>) {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    try { await work(); }
+    catch (failure) { setError(errorMessage(failure)); }
+    finally { setBusy(false); }
+  }
+  async function read(id: string) {
+    setStatus(await social<ConnectionStatus>('status', { companyId, attempt: id }));
+  }
+  async function start(platform: PlatformId, pageId?: string) {
+    const result = await social<{ url: string; attempt: string }>('start', { companyId, platform });
+    const next = { id: result.attempt, pageId };
+    await AsyncStorage.setItem(storageKey, JSON.stringify(next));
+    setAttempt(next);
+    setStatus(undefined);
+    if (Platform.OS === 'web') window.location.assign(result.url);
+    else {
+      await WebBrowser.openBrowserAsync(result.url);
+      await read(next.id);
+    }
+  }
+  async function clear() {
+    await AsyncStorage.removeItem(storageKey);
+    setAttempt(undefined); setStatus(undefined); setSelectedPage(undefined);
+  }
+
+  return <Card>
+    <View style={{ gap: 6 }}>
+      <Text accessibilityRole="header" style={{ color: c.text, fontSize: 22, fontWeight: '800' }}>Connect social accounts</Text>
+      <Copy>{manageExisting ? 'Authorize accounts you manage, or email one request to the client for several platforms.'
+        : 'Authorize the platforms requested for this company. Each opens its own permission screen.'}</Copy>
+    </View>
+    {onRequest && <Button label="Request client access" secondary disabled={busy} onPress={onRequest} />}
+    {attempt ? <>
+      <Copy>{status?.phase === 'ready' ? 'Choose which account to connect to this company.' :
+        status?.phase === 'failed' ? status.message || 'Authorization did not complete.' :
+        status?.phase === 'saved' ? 'This authorization was already used.' : 'After authorizing with the platform, check the connection here.'}</Copy>
+      {status?.phase === 'ready' ? status.accounts.map((account) =>
+        <Button key={account.id} label={'Connect ' + account.name} disabled={busy} onPress={() => void run(async () => {
+          await social('save', { attempt: attempt.id, selection: account.id, pageId: attempt.pageId });
+          await clear();
+          onChanged();
+        })} />
+      ) : <Button label="Check connection" disabled={busy} onPress={() => void run(() => read(attempt.id))} />}
+      <Button label="Start another connection" secondary disabled={busy} onPress={() => void run(clear)} />
+    </> : <>
+      {!allowedPlatforms.length && <Copy>No platforms are waiting for your authorization.</Copy>}
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+        {allowedPlatforms.map((platform) => <Button key={platform} label={'Connect ' + platformLabel[platform]}
+          disabled={busy} onPress={() => void run(() => start(platform))} />)}
+      </View>
+      {manageExisting && !!pages.length && <Button label={showReconnect ? 'Hide existing pages' : 'Manage existing pages'} secondary onPress={() => setShowReconnect(!showReconnect)} />}
+      {manageExisting && showReconnect && pages.map((page) => <View key={page.id} style={{ gap: 8, borderTopWidth: 1, borderColor: c.border, paddingTop: 10 }}>
+        <Text style={{ color: c.text, fontWeight: '700' }}>{platformLabel[page.platform]} · {page.display_name}</Text>
+        {selectedPage?.id === page.id && <Copy>Choose the matching provider account to keep this page’s assignments.</Copy>}
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+          <Button label={selectedPage?.id === page.id ? 'Authorize page' : 'Connect this page'} secondary disabled={busy}
+            onPress={() => selectedPage?.id === page.id ? void run(() => start(page.platform, page.id)) : setSelectedPage(page)} />
+          {!page.disconnected_at && <Button label={remove?.id === page.id ? 'Confirm disconnect' : 'Disconnect'} secondary disabled={busy}
+            onPress={() => remove?.id === page.id ? void run(async () => {
+              await social('disconnect', { accountId: page.id }); setRemove(undefined); onChanged();
+            }) : setRemove(page)} />}
+          {remove?.id === page.id && <Button label="Keep connection" secondary onPress={() => setRemove(undefined)} />}
+        </View>
+      </View>)}
+    </>}
+    {!!error && <Copy error>{error}</Copy>}
+  </Card>;
+}

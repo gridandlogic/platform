@@ -1,0 +1,8 @@
+node_modules/
+.expo/
+dist/
+desktop/release/
+.env
+.env.*
+!.env.example
+*.tsbuildinfo

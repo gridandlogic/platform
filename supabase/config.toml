@@ -1,0 +1,5 @@
+[functions.invite-company-client]
+verify_jwt = false
+
+[functions.social-hub]
+verify_jwt = false
