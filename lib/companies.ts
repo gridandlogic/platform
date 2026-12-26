@@ -6,7 +6,15 @@ export const platformLabel: Record<PlatformId, string> = {
   facebook: 'Facebook', instagram: 'Instagram', linkedin: 'LinkedIn', threads: 'Threads', tiktok: 'TikTok', youtube: 'YouTube',
 };
 export type Company = { id: string; name: string; default_timezone: string; logo_url: string | null };
-export type SocialPage = { id: string; platform: PlatformId; display_name: string; profile_url: string | null; disconnected_at: string | null; token_expires_at: string | null };
+export type SocialPage = { id: string; platform: PlatformId; display_name: string; profile_url: string | null; disconnected_at: string | null; token_expires_at: string | null; external_account_id?: string };
+export function pageConnectionStatus(page: SocialPage) {
+  if (page.disconnected_at) {
+    return page.external_account_id?.startsWith('link:') ? 'Link saved' : 'Disconnected';
+  }
+  if (page.token_expires_at && Date.parse(page.token_expires_at) <= Date.now()) return 'Needs refresh';
+  return 'Connected';
+}
+
 export type Variant = { id: string; post_id: string; social_account_id: string; caption: string; status: string; attempt_count: number };
 export type CompanyPost = { id: string; base_caption: string; status: string; scheduled_at: string | null; variants: Variant[] };
 export type Manager = { id: string; email: string | null; full_name: string; role: string; is_active: boolean };

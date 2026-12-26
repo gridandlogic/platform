@@ -1,9 +1,9 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as WebBrowser from 'expo-web-browser';
 import { useEffect, useState } from 'react';
-import { Platform, Text, View } from 'react-native';
+import { Platform, StyleSheet, Text, View } from 'react-native';
 import { errorMessage } from '../lib/auth';
-import { platforms, platformLabel, type PlatformId, type SocialPage } from '../lib/companies';
+import { platforms, platformLabel, pageConnectionStatus, type PlatformId, type SocialPage } from '../lib/companies';
 import { social, type ConnectionStatus } from '../lib/liveSocial';
 import { Button, Card, Copy, useColors } from './ui';
 
@@ -66,6 +66,8 @@ export function SocialConnect({ companyId, pages, returnedAttempt, onChanged,
     setAttempt(undefined); setStatus(undefined); setSelectedPage(undefined);
   }
 
+  const visiblePlatforms = platforms.filter((platform) => allowedPlatforms.includes(platform) || pages.some((page) => page.platform === platform));
+
   return <Card>
     <View style={{ gap: 6 }}>
       <Text accessibilityRole="header" style={{ color: c.text, fontSize: 22, fontWeight: '800' }}>Connect social accounts</Text>
@@ -87,13 +89,32 @@ export function SocialConnect({ companyId, pages, returnedAttempt, onChanged,
       <Button label="Start another connection" secondary disabled={busy} onPress={() => void run(clear)} />
     </> : <>
       {!allowedPlatforms.length && <Copy>No platforms are waiting for your authorization.</Copy>}
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-        {allowedPlatforms.map((platform) => <Button key={platform} label={'Connect ' + platformLabel[platform]}
-          disabled={busy} onPress={() => void run(() => start(platform))} />)}
+      <View style={styles.platformGrid}>
+        {visiblePlatforms.map((platform) => {
+          const accounts = pages.filter((page) => page.platform === platform);
+          const canConnect = allowedPlatforms.includes(platform);
+          const active = accounts.some((page) => pageConnectionStatus(page) === 'Connected');
+          return <View key={platform} style={[styles.platform, { borderColor: c.border, backgroundColor: c.bg }]}>
+            <Text accessibilityRole="header" style={[styles.platformName, { color: c.text }]}>{platformLabel[platform]}</Text>
+            {accounts.length === 0 && <Copy>Not connected</Copy>}
+            {accounts.map((page) => {
+              const state = pageConnectionStatus(page);
+              return <View key={page.id} style={styles.account}>
+                <Text style={{ color: c.text, flexShrink: 1 }}>{page.display_name}</Text>
+                <Text style={[styles.badge, { color: state === 'Connected' ? c.accentText : c.muted, borderColor: c.border }]}>
+                  {state === 'Connected' ? '✓ Connected' : state}
+                </Text>
+              </View>;
+            })}
+            {canConnect && <Button label={active ? 'Add another ' + platformLabel[platform] + ' account' : 'Connect ' + platformLabel[platform]}
+              secondary={active} disabled={busy} onPress={() => void run(() => start(platform))} />}
+          </View>;
+        })}
       </View>
       {manageExisting && !!pages.length && <Button label={showReconnect ? 'Hide existing pages' : 'Manage existing pages'} secondary onPress={() => setShowReconnect(!showReconnect)} />}
       {manageExisting && showReconnect && pages.map((page) => <View key={page.id} style={{ gap: 8, borderTopWidth: 1, borderColor: c.border, paddingTop: 10 }}>
         <Text style={{ color: c.text, fontWeight: '700' }}>{platformLabel[page.platform]} · {page.display_name}</Text>
+        <Copy>{pageConnectionStatus(page)}</Copy>
         {selectedPage?.id === page.id && <Copy>Choose the matching provider account to keep this page’s assignments.</Copy>}
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
           <Button label={selectedPage?.id === page.id ? 'Authorize page' : 'Connect this page'} secondary disabled={busy}
@@ -109,3 +130,11 @@ export function SocialConnect({ companyId, pages, returnedAttempt, onChanged,
     {!!error && <Copy error>{error}</Copy>}
   </Card>;
 }
+
+const styles = StyleSheet.create({
+  platformGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
+  platform: { flexBasis: 250, flexGrow: 1, borderWidth: 1, borderRadius: 12, padding: 14, gap: 10 },
+  platformName: { fontSize: 16, fontWeight: '800' },
+  account: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6 },
+  badge: { borderWidth: 1, borderRadius: 99, fontWeight: '700', fontSize: 12, paddingHorizontal: 8, paddingVertical: 4 },
+});

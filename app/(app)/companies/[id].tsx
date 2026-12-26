@@ -11,7 +11,7 @@ import { CompanyPosts } from '../../../components/CompanyPosts';
 import { Brand, Button, Card, Copy, Field, Heading, Screen, useColors } from '../../../components/ui';
 import { useAccount } from '../../../lib/account';
 import { errorMessage } from '../../../lib/auth';
-import { normalizePageUrl, platformLabel, platforms, type Company, type PlatformId, type SocialPage } from '../../../lib/companies';
+import { normalizePageUrl, pageConnectionStatus, platformLabel, platforms, type Company, type PlatformId, type SocialPage } from '../../../lib/companies';
 import { supabase } from '../../../lib/supabase';
 
 type Section = 'Pages' | 'Connections' | 'Posts' | 'Live feed' | 'Publish' | 'People' | 'Clients';
@@ -49,7 +49,7 @@ export default function CompanyWorkspace() {
     setLoading(true); setError('');
     void Promise.all([
       supabase.from('clients').select('id,name,default_timezone,logo_url').eq('id', id).single(),
-      supabase.from('social_accounts').select('id,platform,display_name,profile_url,disconnected_at,token_expires_at')
+      supabase.from('social_accounts').select('id,platform,display_name,profile_url,disconnected_at,token_expires_at,external_account_id')
         .eq('client_id', id).order('display_name').order('id').limit(100),
     ]).then(([work, accounts]) => {
       if (!live) return;
@@ -105,6 +105,7 @@ export default function CompanyWorkspace() {
   }
 
   const livePages = pages.filter((page) => !page.disconnected_at);
+  const connectedCount = pages.filter((page) => pageConnectionStatus(page) === 'Connected').length;
   const selectedLive = livePages.find((page) => page.id === liveAccount) ?? livePages[0];
 
   return <Screen workspace>
@@ -116,7 +117,7 @@ export default function CompanyWorkspace() {
         <View style={[styles.hero, { backgroundColor: c.card, borderColor: c.border }]}>
           <View style={{ gap: 6, flexShrink: 1 }}>
             <Heading>{company.name}</Heading>
-            <Copy>{pagesSetupPending ? company.default_timezone : livePages.length + ' connected · ' + pages.length + ' total pages · ' + company.default_timezone}</Copy>
+            <Copy>{pagesSetupPending ? company.default_timezone : connectedCount + ' connected · ' + pages.length + ' total pages · ' + company.default_timezone}</Copy>
           </View>
           {managePeople && !pagesSetupPending && <View style={styles.tabs}>
             <Button label="Connect my accounts" onPress={() => setSection('Connections')} />
@@ -167,9 +168,8 @@ export default function CompanyWorkspace() {
                 {pages.filter((page) => page.platform === platform).map((page) =>
                   <View key={page.id} style={{ gap: 4, borderTopWidth: 1, borderColor: c.border, paddingTop: 10 }}>
                     <Text style={{ color: c.text, fontWeight: '700' }}>{page.display_name}</Text>
-                    <Text style={[styles.state, { borderColor: c.border, color: page.disconnected_at ? c.muted : c.accentText }]}>
-                      {page.disconnected_at ? (page.profile_url ? 'Link saved · authorization needed' : 'Disconnected')
-                        : page.token_expires_at && new Date(page.token_expires_at).getTime() <= Date.now() ? 'Connection expired' : 'Connected'}
+                    <Text style={[styles.state, { borderColor: c.border, color: pageConnectionStatus(page) === 'Connected' ? c.accentText : c.muted }]}>
+                      {pageConnectionStatus(page)}
                     </Text>
                     {page.profile_url && <Pressable accessibilityRole="link" onPress={() => {
                       void Linking.openURL(page.profile_url!).catch(() => setPageError('Could not open the page link.'));
