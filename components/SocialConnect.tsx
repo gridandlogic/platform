@@ -84,7 +84,7 @@ export function SocialConnect({ companyId, pages, returnedAttempt, onChanged,
     (status.platform === 'facebook' || status.platform === 'instagram')
     ? status.platform === 'facebook'
       ? 'Sign in with the Facebook profile that manages the Page and include that Page when Meta asks which assets to share.'
-      : 'Link your professional Instagram account to the Facebook Page, then authorize with the Facebook profile that manages that Page.'
+      : 'Sign in with the Instagram Business or Creator account you want to connect.'
     : '';
 
   const visiblePlatforms = platforms.filter((platform) => allowedPlatforms.includes(platform) || pages.some((page) => page.platform === platform));
@@ -123,6 +123,7 @@ export function SocialConnect({ companyId, pages, returnedAttempt, onChanged,
           return <View key={platform} style={[styles.platform, { borderColor: c.border, backgroundColor: c.bg }]}>
             <Text accessibilityRole="header" style={[styles.platformName, { color: c.text }]}>{platformLabel[platform]}</Text>
             <Copy>{active ? 'Connected' : 'Not connected'}</Copy>
+            {platform === 'instagram' && canConnect && <Copy>Sign in with your Instagram Business or Creator account.</Copy>}
             {accounts.map((page) => {
               const state = pageConnectionStatus(page);
               return <View key={page.id} style={styles.account}>

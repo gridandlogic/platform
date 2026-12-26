@@ -1,5 +1,5 @@
 import { createClient, type SupabaseClient } from 'npm:@supabase/supabase-js@2';
-import { authorization, discover, env, exchange, platforms, recentPosts, refreshCredentials, SocialError } from './providers.mjs';
+import { authorization, discover, env, exchange, platforms, recentPosts, refreshCredentials, SocialError, usesInstagramLogin } from './providers.mjs';
 import { advancePublish, creatorInfo, startPublish, validatePost } from './publish.mjs';
 
 const project = env('SUPABASE_URL');
@@ -97,13 +97,19 @@ async function getAccount(db: SupabaseClient, value: unknown, connected = true):
   return data;
 }
 
-const refreshing = new Map<string, Promise<string>>();
-async function accessToken(account: Account) {
+type ProviderAccess = { token: string; directInstagram: boolean };
+const refreshing = new Map<string, Promise<ProviderAccess>>();
+async function providerAccess(account: Account): Promise<ProviderAccess> {
   const { data: current, error } = await service.from('social_account_tokens')
     .select('access_token,refresh_token,scopes,expires_at,updated_at').eq('social_account_id', account.id).maybeSingle();
   check(error, 'Could not load the provider connection.');
   if (!current) throw new SocialError('Reconnect this page to its platform.', 409);
-  if (!current.expires_at || Date.parse(current.expires_at) > Date.now() + 60000) return current.access_token as string;
+  const access = (row: { access_token: string; scopes: string[] | null }): ProviderAccess => ({
+    token: row.access_token, directInstagram: usesInstagramLogin(account.platform, row.scopes),
+  });
+  const expiresAt = current.expires_at ? Date.parse(current.expires_at) : Infinity;
+  const refreshWindow = access(current).directInstagram ? 7 * 86400000 : 60000;
+  if (expiresAt > Date.now() + refreshWindow) return access(current);
   const existing = refreshing.get(account.id);
   if (existing) return existing;
 
@@ -113,19 +119,20 @@ async function accessToken(account: Account) {
       const write = await service.from('social_account_tokens').update({
         access_token: updated.accessToken, refresh_token: updated.refreshToken ?? current.refresh_token,
         scopes: updated.scopes, expires_at: updated.expiresAt, updated_at: new Date().toISOString(),
-      }).eq('social_account_id', account.id).eq('updated_at', current.updated_at).select('access_token').maybeSingle();
+      }).eq('social_account_id', account.id).eq('updated_at', current.updated_at).select('access_token,scopes').maybeSingle();
       check(write.error, 'Could not save refreshed provider access.');
       if (write.data) {
         await service.from('social_accounts').update({ token_expires_at: updated.expiresAt }).eq('id', account.id).is('disconnected_at', null);
-        return write.data.access_token as string;
+        return access(write.data);
       }
     } catch (failure) {
-      const latest = await service.from('social_account_tokens').select('access_token,updated_at')
+      const latest = await service.from('social_account_tokens').select('access_token,scopes,updated_at')
         .eq('social_account_id', account.id).maybeSingle();
-      if (latest.data && latest.data.updated_at !== current.updated_at) return latest.data.access_token as string;
+      if (latest.data && latest.data.updated_at !== current.updated_at) return access(latest.data);
+      if (latest.data && access(current).directInstagram && expiresAt > Date.now() + 60000) return access(current);
       throw new SocialError(safeError(failure, 'Provider access expired. Reconnect this account.'), 409);
     }
-    const latest = await service.from('social_account_tokens').select('access_token')
+    const latest = await service.from('social_account_tokens').select('access_token,scopes')
       .eq('social_account_id', account.id).maybeSingle();
     if (!latest.data) throw new SocialError('The account was disconnected. Reconnect it to continue.', 409);
     return latest.data.access_token as string;
@@ -151,7 +158,7 @@ async function publishNew(account: Account, actor: string, key: string, payload:
     return saved.data;
   }
   const input = validatePost(account.platform, payload, base.origin, account.client_id, actor);
-  const token = await accessToken(account);
+  const { token, directInstagram } = await providerAccess(account);
   if (input.mediaPath) {
     const signed = await service.storage.from('social-video-upload').createSignedUrl(input.mediaPath, 120);
     if (signed.error || !signed.data?.signedUrl) throw new SocialError('The private video upload is unavailable.', 400);
@@ -164,7 +171,7 @@ async function publishNew(account: Account, actor: string, key: string, payload:
   check(insert.error, 'Could not record the publishing request.');
   if (!insert.data) throw new SocialError('This post is already in progress. Check the publishing activity.', 409);
   let result;
-  try { result = await startPublish(account.platform, account.external_account_id, token, input); }
+  try { result = await startPublish(account.platform, account.external_account_id, token, input, directInstagram); }
   catch (failure) {
     const definite = failure instanceof SocialError && failure.status < 500 && failure.status !== 408;
     result = { stage: definite ? 'failed' : 'unknown', error_message: safeError(failure,
@@ -190,13 +197,13 @@ async function jobsAction(account: Account, actor: string, id?: string) {
     return saveJob(job.id, { stage: 'unknown', error_message: 'Check the live feed before sending this post again.' });
   }
   if (job.stage !== 'processing' || !reference) return visible;
-  const token = await accessToken(account);
+  const { token, directInstagram } = await providerAccess(account);
   const lock = await service.from('social_publish_requests').update({ stage: 'started', updated_at: new Date().toISOString() })
     .eq('id', job.id).eq('stage', 'processing').eq('updated_at', job.updated_at).select('id').maybeSingle();
   check(lock.error, 'Could not claim this publishing request.');
   if (!lock.data) throw new SocialError('Another check is already running.', 409);
   let result;
-  try { result = await advancePublish(account.platform, account.external_account_id, token, reference); }
+  try { result = await advancePublish(account.platform, account.external_account_id, token, reference, directInstagram); }
   catch (failure) {
     if (account.platform === 'tiktok') result = { stage: 'processing', error_message: safeError(failure, 'Could not check TikTok. Try again.') };
     else result = { stage: 'unknown', error_message: safeError(failure, 'Check the live feed before sending this post again.') };
@@ -290,13 +297,14 @@ Deno.serve(async (request) => {
       case 'feed': {
         const account = await getAccount(db, body.accountId);
         const cursor = typeof body.cursor === 'string' && body.cursor.length <= 800 ? body.cursor : undefined;
-        return respond(await recentPosts(account.platform, account.external_account_id, await accessToken(account), cursor));
+        const { token, directInstagram } = await providerAccess(account);
+        return respond(await recentPosts(account.platform, account.external_account_id, token, cursor, directInstagram));
       }
       case 'creator': {
         assertPublisher(role);
         const account = await getAccount(db, body.accountId);
         if (account.platform !== 'tiktok') throw new SocialError('Choose a TikTok account.');
-        return respond(await creatorInfo(await accessToken(account)));
+        return respond(await creatorInfo((await providerAccess(account)).token));
       }
       case 'publish': {
         assertPublisher(role);

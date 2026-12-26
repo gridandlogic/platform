@@ -1,4 +1,10 @@
 const fb = 'https://graph.facebook.com';
+const ig = 'https://graph.instagram.com';
+const instagramBasic = 'instagram_business_basic';
+
+export function usesInstagramLogin(platform, scopes) {
+  return platform === 'instagram' && scopes?.includes(instagramBasic) === true;
+}
 const th = 'https://graph.threads.net';
 const tt = 'https://open.tiktokapis.com/v2';
 const yt = 'https://www.googleapis.com/youtube/v3';
@@ -25,7 +31,9 @@ function version(name, pattern) {
   return value;
 }
 
-export const facebookApi = () => fb + '/' + version('META_GRAPH_VERSION', /^v\d+\.\d+$/);
+const metaVersion = () => version('META_GRAPH_VERSION', /^v\d+\.\d+$/);
+export const facebookApi = () => fb + '/' + metaVersion();
+export const instagramApi = (direct) => direct ? ig + '/' + metaVersion() : facebookApi();
 export const threadsApi = () => th + '/v1.0';
 export const tikTokApi = () => tt;
 export const tikTokDirect = () => Deno.env.get('TIKTOK_DIRECT_POST_APPROVED') === 'true';
@@ -37,13 +45,16 @@ export const linkedinHeaders = () => ({
 });
 
 function config(platform) {
-  if (platform === 'facebook' || platform === 'instagram') return {
+  if (platform === 'instagram') return {
+    id: 'INSTAGRAM_APP_ID', secret: 'INSTAGRAM_APP_SECRET',
+    auth: 'https://www.instagram.com/oauth/authorize', token: 'https://api.instagram.com/oauth/access_token',
+    scopes: [instagramBasic, 'instagram_business_content_publish'], separator: ',',
+  };
+  if (platform === 'facebook') return {
     id: 'META_APP_ID', secret: 'META_APP_SECRET',
     auth: 'https://www.facebook.com/' + version('META_GRAPH_VERSION', /^v\d+\.\d+$/) + '/dialog/oauth',
     token: facebookApi() + '/oauth/access_token',
-    scopes: platform === 'instagram'
-      ? ['pages_show_list', 'pages_read_engagement', 'instagram_basic', 'instagram_content_publish']
-      : ['pages_show_list', 'pages_read_engagement', 'pages_manage_posts'],
+    scopes: ['pages_show_list', 'pages_read_engagement', 'pages_manage_posts'], separator: ',',
   };
   if (platform === 'threads') return {
     id: 'THREADS_APP_ID', secret: 'THREADS_APP_SECRET', auth: 'https://threads.net/oauth/authorize',
@@ -101,10 +112,14 @@ export async function authorization(platform, state, verifier, redirect) {
   const params = {
     [settings.idField ?? 'client_id']: id,
     redirect_uri: redirect, state, response_type: 'code',
-    scope: settings.scopes.join(settings.separator ?? (platform === 'facebook' || platform === 'instagram' ? ',' : ' ')),
+    scope: settings.scopes.join(settings.separator ?? ' '),
   };
-  if (platform === 'facebook' || platform === 'instagram') {
-    const configuration = Deno.env.get(platform === 'instagram' ? 'META_INSTAGRAM_LOGIN_CONFIG_ID' : 'META_FACEBOOK_LOGIN_CONFIG_ID');
+  if (platform === 'instagram') {
+    params.enable_fb_login = '0';
+    params.force_authentication = '1';
+  }
+  if (platform === 'facebook') {
+    const configuration = Deno.env.get('META_FACEBOOK_LOGIN_CONFIG_ID');
     if (configuration) { params.config_id = configuration; params.override_default_response_type = 'true'; delete params.scope; }
   }
   if (platform === 'youtube') {
@@ -132,7 +147,7 @@ export async function exchange(platform, code, verifier, redirect) {
   const fields = { [settings.idField ?? 'client_id']: client, client_secret: secret,
     code, redirect_uri: redirect, grant_type: 'authorization_code' };
   if (platform === 'youtube') fields.code_verifier = verifier;
-  if (platform === 'facebook' || platform === 'instagram') {
+  if (platform === 'facebook') {
     const first = (await call(settings.token, { params: fields })).value;
     const result = (await call(settings.token, { params: {
       grant_type: 'fb_exchange_token', client_id: client, client_secret: secret, fb_exchange_token: first.access_token,
@@ -140,6 +155,13 @@ export async function exchange(platform, code, verifier, redirect) {
     return credentials(result, settings.scopes);
   }
   const first = (await call(settings.token, { form: fields })).value;
+  if (platform === 'instagram') {
+    const shortLived = credentials(first.data?.[0] ?? first);
+    const longLived = (await call(ig + '/access_token', { params: {
+      grant_type: 'ig_exchange_token', client_secret: secret, access_token: shortLived.accessToken,
+    } })).value;
+    return credentials(longLived, settings.scopes);
+  }
   if (platform === 'threads') return credentials((await call(th + '/access_token', { token: first.access_token, params: {
     grant_type: 'th_exchange_token', client_secret: secret,
   } })).value, settings.scopes);
@@ -147,6 +169,9 @@ export async function exchange(platform, code, verifier, redirect) {
 }
 
 export async function refreshCredentials(platform, current) {
+  if (usesInstagramLogin(platform, current.scopes)) return credentials((await call(ig + '/refresh_access_token', {
+    params: { grant_type: 'ig_refresh_token', access_token: current.access_token },
+  })).value, current.scopes);
   if (platform === 'threads') return credentials((await call(th + '/refresh_access_token', {
     token: current.access_token, params: { grant_type: 'th_refresh_token' },
   })).value, current.scopes);
@@ -169,29 +194,24 @@ function path(id) { return encodeURIComponent(id); }
 
 export async function discover(platform, credential) {
   const token = credential.accessToken;
-  if (platform === 'facebook' || platform === 'instagram') {
+  if (platform === 'instagram') {
+    const { value } = await call(instagramApi(true) + '/me', { token, params: { fields: 'user_id,username' } });
+    return [candidate(value.user_id, value.username, 'professional',
+      value.username ? 'https://www.instagram.com/' + path(value.username) + '/' : null, credential)];
+  }
+  if (platform === 'facebook') {
     const graph = facebookApi();
     const candidates = [];
     const seen = new Set();
     let after;
     for (let i = 0; i < 4; i++) {
-      const fields = platform === 'facebook' ? 'id,name,access_token,tasks' :
-        'id,name,access_token,tasks,instagram_business_account{id,username,name}';
+      const fields = 'id,name,access_token,tasks';
       const { value } = await call(graph + '/me/accounts', { token, params: { fields, limit: 50, after } });
       for (const page of entries(value.data)) {
-        if (!page.access_token) continue;
+        if (!page.access_token || seen.has(page.id)) continue;
+        seen.add(page.id);
         const pageCredential = { ...credential, accessToken: page.access_token, expiresAt: null };
-        if (platform === 'facebook') {
-          if (seen.has(page.id)) continue;
-          seen.add(page.id);
-          candidates.push(candidate(page.id, page.name, 'page', 'https://www.facebook.com/' + path(page.id), pageCredential));
-        } else if (page.instagram_business_account?.id) {
-          const ig = page.instagram_business_account;
-          if (seen.has(ig.id)) continue;
-          seen.add(ig.id);
-          candidates.push(candidate(ig.id, ig.name || ig.username, 'professional',
-            ig.username ? 'https://www.instagram.com/' + path(ig.username) + '/' : null, pageCredential));
-        }
+        candidates.push(candidate(page.id, page.name, 'page', 'https://www.facebook.com/' + path(page.id), pageCredential));
       }
       after = value.paging?.next ? value.paging?.cursors?.after : null;
       if (!after) break;
@@ -243,9 +263,9 @@ function post(id, text, publishedAt, url) {
   return { id: String(id), text: String(text ?? ''), publishedAt: Number.isFinite(date.getTime()) ? date.toISOString() : null, url: link };
 }
 
-export async function recentPosts(platform, id, token, cursor) {
+export async function recentPosts(platform, id, token, cursor, directInstagram = false) {
   if (platform === 'facebook' || platform === 'instagram' || platform === 'threads') {
-    const graph = platform === 'threads' ? threadsApi() : facebookApi();
+    const graph = platform === 'threads' ? threadsApi() : instagramApi(platform === 'instagram' && directInstagram);
     const edge = { facebook: 'posts', instagram: 'media', threads: 'threads' }[platform];
     const fields = {
       facebook: 'id,message,created_time,permalink_url',

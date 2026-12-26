@@ -1,5 +1,5 @@
 import {
-  call, SocialError, facebookApi, threadsApi, tikTokApi, tikTokDirect, linkedinApi, linkedinHeaders, withQuery,
+  call, SocialError, facebookApi, instagramApi, threadsApi, tikTokApi, tikTokDirect, linkedinApi, linkedinHeaders, withQuery,
 } from './providers.mjs';
 
 const videoLimit = 20 * 1024 * 1024;
@@ -96,7 +96,7 @@ function processing(id) {
   return { stage: 'processing', provider_reference: String(id) };
 }
 
-export async function startPublish(platform, id, token, post) {
+export async function startPublish(platform, id, token, post, directInstagram = false) {
   const author = encodeURIComponent(id);
   if (platform === 'facebook') {
     const fields = post.mediaType === 'text' ? { message: post.caption } : { url: post.mediaUrl, caption: post.caption };
@@ -107,7 +107,7 @@ export async function startPublish(platform, id, token, post) {
   }
   if (platform === 'instagram') {
     const media = post.mediaType === 'image' ? { image_url: post.mediaUrl } : { video_url: post.mediaUrl, media_type: 'REELS' };
-    const { value } = await call(facebookApi() + '/' + author + '/media', { token, form: { ...media, caption: post.caption } });
+    const { value } = await call(instagramApi(directInstagram) + '/' + author + '/media', { token, form: { ...media, caption: post.caption } });
     return processing(value.id);
   }
   if (platform === 'threads') {
@@ -171,7 +171,7 @@ export async function startPublish(platform, id, token, post) {
   return posted((await response.json()).id);
 }
 
-export async function advancePublish(platform, id, token, reference) {
+export async function advancePublish(platform, id, token, reference, directInstagram = false) {
   if (platform === 'tiktok') {
     const { value } = await call(tikTokApi() + '/post/publish/status/fetch/', {
       token, json: { publish_id: reference },
@@ -182,7 +182,7 @@ export async function advancePublish(platform, id, token, reference) {
     return processing(reference);
   }
   const isInstagram = platform === 'instagram';
-  const graph = isInstagram ? facebookApi() : threadsApi();
+  const graph = isInstagram ? instagramApi(directInstagram) : threadsApi();
   const { value } = await call(graph + '/' + encodeURIComponent(reference), {
     token, params: { fields: isInstagram ? 'status_code' : 'status' },
   });
