@@ -124,6 +124,7 @@ export async function authorization(platform, state, verifier, redirect) {
   };
   if (settings.businessConfig) {
     params.config_id = settings.businessConfig;
+    params.display = 'popup';
     params.override_default_response_type = 'true';
     params.prompt = 'login';
     delete params.scope;

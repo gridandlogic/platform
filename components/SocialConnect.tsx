@@ -96,10 +96,11 @@ export function SocialConnect({ companyId, pages, returnedAttempt, onChanged,
         : 'Authorize the platforms requested for this company. Each opens its own permission screen.'}</Copy>
     </View>
     {onRequest && <Button label="Request client access" secondary disabled={busy} onPress={onRequest} />}
+    {!!error && <Copy error>{error}</Copy>}
     {attempt && <>
-      <Copy>{checking ? 'Checking authorization…' : status?.phase === 'ready' ? 'Choose which account to connect to this company.' :
+      {(!error || status) && <Copy error={status?.phase === 'failed'}>{checking ? 'Checking authorization…' : status?.phase === 'ready' ? 'Choose which account to connect to this company.' :
         status?.phase === 'failed' ? status.message || 'Authorization did not complete.' :
-        status?.phase === 'saved' ? 'This authorization was already used.' : 'After authorizing with the platform, check the connection here.'}</Copy>
+        status?.phase === 'saved' ? 'This authorization was already used.' : 'After authorizing with the platform, check the connection here.'}</Copy>}
       {!!platformHelp && <Copy>{platformHelp}</Copy>}
       {status?.phase === 'ready' ? status.accounts.map((account) =>
         <Button key={account.id} label={'Connect ' + account.name} disabled={busy} onPress={() => void run(async () => {
@@ -107,7 +108,8 @@ export function SocialConnect({ companyId, pages, returnedAttempt, onChanged,
           await clear();
           onChanged();
         })} />
-      ) : <Button label="Check connection" disabled={busy} onPress={() => void run(() => read(attempt.id))} />}
+      ) : status?.phase !== 'failed' && status?.phase !== 'saved' &&
+        <Button label={checking ? 'Checking connection…' : 'Check connection'} disabled={working} onPress={() => void run(() => read(attempt.id))} />}
       <Button label="Dismiss attempt" secondary disabled={busy} onPress={() => void run(async () => {
         await clear();
         onChanged();
@@ -154,7 +156,6 @@ export function SocialConnect({ companyId, pages, returnedAttempt, onChanged,
         </View>
       </View>)}
     </>}
-    {!!error && <Copy error>{error}</Copy>}
   </Card>;
 }
 

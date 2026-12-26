@@ -73,7 +73,14 @@ async function complete(url: URL) {
     await assertConnector(attempt.actor_id, attempt.company_id, attempt.platform);
     const token = await exchange(attempt.platform, code, attempt.code_verifier, callback);
     const candidates = await discover(attempt.platform, token);
-    if (!candidates.length) throw new SocialError('The provider did not return any eligible accounts.');
+    if (!candidates.length) {
+      const message = attempt.platform === 'instagram'
+        ? 'Meta did not share any eligible Instagram accounts. Select a professional account from a business portfolio you can manage.'
+        : attempt.platform === 'facebook'
+        ? 'Meta did not share any eligible Facebook Pages. Sign in with a profile that manages the Page and select it during authorization.'
+        : 'The provider did not return any eligible accounts.';
+      throw new SocialError(message);
+    }
     const saved = await service.from('social_connection_attempts')
       .update({ phase: 'ready', candidates, code_verifier: null }).eq('id', state);
     check(saved.error, 'Could not save the provider accounts.');
@@ -272,7 +279,7 @@ Deno.serve(async (request) => {
           .eq('id', uuid(body.attempt, 'connection')).eq('actor_id', actor).eq('company_id', uuid(body.companyId, 'company'))
           .gt('expires_at', new Date().toISOString()).maybeSingle();
         check(result.error, 'Could not check the connection.');
-        if (!result.data) throw new SocialError('Start a new connection to continue.', 404);
+        if (!result.data) throw new SocialError('This attempt has expired or is unavailable. Start a new connection using the platform button below.', 404);
         const { platform, phase, error_message, candidates } = result.data;
         if (phase === 'ready') await assertConnector(actor, body.companyId, platform);
         return respond({ platform, phase, message: error_message, accounts: (candidates ?? [])
